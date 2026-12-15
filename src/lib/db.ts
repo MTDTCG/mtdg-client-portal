@@ -117,13 +117,23 @@ create table if not exists counters (name text primary key, value int not null);
 async function init(): Promise<Driver> {
   const d = await makeDriver();
   for (const stmt of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
-    await d.query(stmt);
+    try {
+      await d.query(stmt);
+    } catch (e: any) {
+      // Two servers starting at once can race to create the same table. If the other one won, carry on.
+      if (!["23505", "42P07", "42710"].includes(e?.code)) throw e;
+    }
   }
   return d;
 }
 
 export async function db(): Promise<Driver> {
-  if (!g.__mtdgDb) g.__mtdgDb = init();
+  if (!g.__mtdgDb) {
+    g.__mtdgDb = init().catch((e) => {
+      g.__mtdgDb = null; // let the next request try again instead of failing forever
+      throw e;
+    });
+  }
   return g.__mtdgDb;
 }
 
